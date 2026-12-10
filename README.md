@@ -9,6 +9,14 @@ authenticated HTTP call. This service owns the public API: authentication,
 validation, rate limiting, response shaping and error mapping. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+There are two search endpoints:
+
+- `POST /api/search`: authenticated search of a real knowledge base through
+  KONECT.
+- `POST /api/demo-search`: a public demo over a fixed set of synthetic
+  articles bundled with the service, for tools that cannot hold an API key.
+  It never touches KONECT or real data.
+
 ## Requirements
 
 - Node.js 22.9 or later
@@ -100,6 +108,40 @@ Errors:
 | 504 | `ai_timeout` | No answer within `KONECT_TIMEOUT_MS`; safe to retry once |
 | 500 | `internal_error` | Anything else; no details are returned or logged |
 
+### `POST /api/demo-search` (public, synthetic data only)
+
+A keyless demo for agent builders that cannot hold a server-side secret, such
+as the Agentplace Builder. It searches eight **synthetic** help-centre
+articles for a fictional shop, stored in the service itself
+([src/demoArticles.js](src/demoArticles.js)). It never calls KONECT, reads no
+database and holds no customer data, so it needs no key.
+
+```http
+POST /api/demo-search
+Content-Type: application/json
+
+{ "query": "How do I track my order?", "limit": 3 }
+```
+
+- Same request rules as `/api/search` (`query` up to 500 characters, `limit`
+  clamped to 1-5).
+- Same response shape: `ok` with `results`, or `no_results` with `nearest`.
+  Article IDs start with `demo-`, and every response carries the header
+  `X-Demo-Data: synthetic`.
+- Ranking is keyword matching (title matches weigh more than body matches),
+  not KONECT's embeddings, so scores are not comparable with `/api/search`.
+- Limited to 30 requests a minute per client (`429 rate_limited`), separately
+  from `/api/search`.
+- Errors: `400 invalid_request`, `429 rate_limited`.
+
+| | `/api/search` | `/api/demo-search` |
+|---|---|---|
+| Key | `Authorization: Bearer` required | none |
+| Data | the knowledge base KONECT is configured for | eight synthetic articles in this repository |
+| Retrieval | KONECT (embeddings + keyword bonus) | local keyword matching |
+| Rate limit | 60 a minute per client | 30 a minute per client |
+| Use for | real knowledge bases | demos and agent builders without secrets |
+
 ### `GET /health`
 
 Returns `{ "status": "ok" }` without authentication. It does not call KONECT.
@@ -111,7 +153,8 @@ npm test
 ```
 
 The tests start the service and a mock KONECT adapter on local ports. They
-need no network access, database or AI host.
+need no network access, database or AI host. `test/demoSearch.test.js` covers
+the demo endpoint, including a check that it never calls KONECT.
 
 ## Limitations
 

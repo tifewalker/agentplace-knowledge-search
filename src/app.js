@@ -2,6 +2,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { requireApiKey } = require('./auth');
 const { createSearchHandler } = require('./searchController');
+const { demoSearchHandler } = require('./demoSearch');
 const { errorBody, sendError } = require('./errors');
 
 function createApp({ config, konectClient }) {
@@ -19,8 +20,18 @@ function createApp({ config, konectClient }) {
     legacyHeaders: false,
   });
 
+  // Public, so it gets its own, lower limit.
+  const demoLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    message: errorBody('rate_limited'),
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
   app.get('/health', (req, res) => res.json({ status: 'ok' }));
   app.post('/api/search', searchLimiter, requireApiKey(config.apiKey), createSearchHandler(konectClient));
+  app.post('/api/demo-search', demoLimiter, demoSearchHandler);
 
   app.use((req, res) => sendError(res, 'not_found'));
 

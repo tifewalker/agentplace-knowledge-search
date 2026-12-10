@@ -10,6 +10,30 @@ Agentplace knowledge search (this service)
 KONECT knowledge search adapter ──▶ KONECT retrieval (existing) ──▶ MongoDB + embedding model
 ```
 
+```
+Agentplace agent (no key available, e.g. the Builder)
+   │  POST /api/demo-search       no key
+   ▼
+Agentplace knowledge search (this service) ──▶ src/demoArticles.js (synthetic, in memory)
+```
+
+## Public demo endpoint
+
+`POST /api/demo-search` exists because some agent builders cannot store a
+server-side secret, so they cannot call `/api/search`. It is safe to leave
+unauthenticated because of what it cannot reach, not because of who calls it:
+
+- It searches only eight synthetic articles bundled in the repository. It has
+  no KONECT client, URL or key, and no database access.
+- It shares the request validation and the response shape of `/api/search`,
+  so a tool built against the demo works against the real endpoint by adding
+  the key and changing the path.
+- It has its own rate limiter (30 a minute per client), separate from
+  `/api/search`'s.
+- Responses carry `X-Demo-Data: synthetic`, and article IDs start with `demo-`.
+
+Real knowledge bases are only reachable through `/api/search` with a key.
+
 ## Responsibilities
 
 | This service | KONECT adapter |
