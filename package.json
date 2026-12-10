@@ -1,0 +1,18 @@
+{
+  "name": "agentplace-knowledge-search",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Authenticated knowledge-search API for Agentplace agents, backed by KONECT's knowledge base retrieval.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.9"
+  },
+  "dependencies": {
+    "express": "^4.22.2",
+    "express-rate-limit": "^7.5.1"
+  }
+}
