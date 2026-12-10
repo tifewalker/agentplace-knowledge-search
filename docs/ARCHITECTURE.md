@@ -23,8 +23,15 @@ Agentplace knowledge search (this service) ──▶ src/demoArticles.js (synthe
 server-side secret, so they cannot call `/api/search`. It is safe to leave
 unauthenticated because of what it cannot reach, not because of who calls it:
 
-- It searches only eight synthetic articles bundled in the repository. It has
-  no KONECT client, URL or key, and no database access.
+- It searches only a fixed corpus of 36 synthetic KONECT Worksuite help
+  articles bundled in the repository (`src/demoArticles.js`), marked as
+  demonstration content. It has no KONECT client, URL or key, and no database
+  access.
+- Ranking (`src/demoSearch.js`) is in-memory keyword matching: light
+  stemming, question words ignored, title > keyword > body, and rarer words
+  weighted more (inverse document frequency). Words that appear in no article
+  carry the most weight, so off-topic questions fall below the relevance
+  threshold and return `no_results`.
 - It shares the request validation and the response shape of `/api/search`,
   so a tool built against the demo works against the real endpoint by adding
   the key and changing the path.

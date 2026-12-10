@@ -111,8 +111,8 @@ Errors:
 ### `POST /api/demo-search` (public, synthetic data only)
 
 A keyless demo for agent builders that cannot hold a server-side secret, such
-as the Agentplace Builder. It searches eight **synthetic** help-centre
-articles for a fictional shop, stored in the service itself
+as the Agentplace Builder. It searches a fixed corpus of 36 **synthetic**
+KONECT Worksuite help articles stored in the service itself
 ([src/demoArticles.js](src/demoArticles.js)). It never calls KONECT, reads no
 database and holds no customer data, so it needs no key.
 
@@ -128,8 +128,11 @@ Content-Type: application/json
 - Same response shape: `ok` with `results`, or `no_results` with `nearest`.
   Article IDs start with `demo-`, and every response carries the header
   `X-Demo-Data: synthetic`.
-- Ranking is keyword matching (title matches weigh more than body matches),
-  not KONECT's embeddings, so scores are not comparable with `/api/search`.
+- Ranking is keyword matching, not KONECT's embeddings, so scores are not
+  comparable with `/api/search`. Words are reduced to simple stems, common
+  question words are ignored, title matches count more than keyword and body
+  matches, and rarer words count more than common ones. A question about
+  something the corpus does not cover returns `no_results`.
 - Limited to 30 requests a minute per client (`429 rate_limited`), separately
   from `/api/search`.
 - Errors: `400 invalid_request`, `429 rate_limited`.
@@ -137,10 +140,40 @@ Content-Type: application/json
 | | `/api/search` | `/api/demo-search` |
 |---|---|---|
 | Key | `Authorization: Bearer` required | none |
-| Data | the knowledge base KONECT is configured for | eight synthetic articles in this repository |
+| Data | the knowledge base KONECT is configured for | 36 synthetic articles in this repository |
 | Retrieval | KONECT (embeddings + keyword bonus) | local keyword matching |
 | Rate limit | 60 a minute per client | 30 a minute per client |
 | Use for | real knowledge bases | demos and agent builders without secrets |
+
+#### The synthetic demo corpus
+
+**The corpus is demonstration content, not official KONECT Worksuite
+documentation**, and none of it comes from a customer's knowledge base. It is
+written as help-centre answers about KONECT Worksuite so an agent can be
+demonstrated on realistic questions. Articles describe capabilities found in
+the KONECT product. Where a detail is not documented, such as prices,
+allowance sizes, processing times or a feature that does not exist, the
+article says that the available documentation does not specify it instead of
+giving a figure.
+
+| Category | Articles | Topics |
+|---|---|---|
+| CRM | 7 | leads and contacts, CSV import and export, merging duplicates, company accounts, deals and pipelines, custom fields, activity timeline |
+| Help Desk | 8 | ticket sources, statuses, automatic assignment, departments and queues, SLA policies, knowledge base, customer portal, CSAT and macros |
+| Omnichannel | 5 | WhatsApp setup, the WhatsApp 24-hour window, Facebook and Instagram inbox, publishing and TikTok, email to ticket |
+| Live Chat | 3 | website widget, pre-chat forms and proactive triggers, chat to ticket and bot handoff |
+| AI Assistant | 4 | answers from the knowledge base, why an article is not used, AI switches and limits, CRM and Analytics AI |
+| Email Campaigns | 3 | sending campaigns, audiences and segments, unsubscribes and sender domains |
+| Workflows | 1 | triggers, conditions and actions |
+| Analytics | 1 | reports and dashboards |
+| Projects & Tasks | 1 | tasks (no separate project module is documented) |
+| Invoicing | 1 | customer invoicing is not documented; subscription billing |
+| Integrations | 1 | channel and meeting integrations, webhooks (no public API is documented) |
+| Troubleshooting | 1 | common first checks |
+
+Each article has a unique `demo-NNN` ID, a title, a category, a slug,
+search keywords and a body. The keywords are only used for matching and are
+not returned.
 
 ### `GET /health`
 
@@ -154,7 +187,10 @@ npm test
 
 The tests start the service and a mock KONECT adapter on local ports. They
 need no network access, database or AI host. `test/demoSearch.test.js` covers
-the demo endpoint, including a check that it never calls KONECT.
+the demo endpoint: the corpus (size, categories, unique IDs, no contact
+details or prices), a representative question from every module, ranking,
+irrelevant questions, empty results, validation and rate limiting, and a
+check that it never calls KONECT.
 
 ## Limitations
 

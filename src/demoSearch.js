@@ -6,31 +6,65 @@ const { DEMO_ARTICLES } = require('./demoArticles');
 
 const MIN_SCORE = 0.3;
 
-const STOP_WORDS = new Set(('a an and are as at be by can do does for from has have how i if in is it its me my of on or our '
-  + 'so that the their there this to was we what when where which who why will with you your').split(' '));
+// Question filler, plus the product name, which every article is about.
+const STOP_WORDS = new Set(('a about after all also am an and any are as at be been before but by can cannot could did do '
+  + 'does doing for from get got has have how i if in into is it its just me my of on or our please should so some still '
+  + 'than that the their them then there these they this those to too up us use using want was way we were what when '
+  + 'where which while who why will with would you your konect worksuite').split(' '));
 
-// Lower-case words, stop words dropped, a trailing plural "s" removed.
+// A light stemmer: enough that "assigned", "assigning" and "assignment"-style
+// variations, plurals and "-ion" nouns meet the same stem on both sides.
+function stem(word) {
+  if (word.length <= 3) return word;
+  let w = word;
+  if (w.endsWith('ies') && w.length > 4) w = `${w.slice(0, -3)}y`;
+  else if (w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) w = w.slice(0, -1);
+  if (w.endsWith('ing') && w.length > 5) w = w.slice(0, -3);
+  else if (w.endsWith('ed') && w.length > 4) w = w.slice(0, -2);
+  else if (w.endsWith('ion') && w.length > 5) w = w.slice(0, -3);
+  if (w.length > 3 && w.at(-1) === w.at(-2) && !'lsz'.includes(w.at(-1))) w = w.slice(0, -1);
+  if (w.length > 4 && w.endsWith('e')) w = w.slice(0, -1);
+  return w;
+}
+
 function terms(text) {
-  return (text.toLowerCase().match(/[a-z0-9]+/g) || [])
+  return (text.toLowerCase().replace(/'/g, '').match(/[a-z0-9]+/g) || [])
     .filter((word) => !STOP_WORDS.has(word))
-    .map((word) => (word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word));
+    .map(stem);
 }
 
 const INDEX = DEMO_ARTICLES.map((article) => ({
   article,
   title: new Set(terms(article.title)),
-  body: new Set(terms(`${article.category} ${article.body}`)),
+  keywords: new Set(terms(`${article.category} ${article.keywords.join(' ')}`)),
+  body: new Set(terms(article.body)),
 }));
 
-// Share of the query's distinct terms found in the article; a title match
-// counts fully, a body-only match counts half. 0 to 1.
+// Rarer terms say more about what a question is asking: "webhook" is in two
+// articles, "ticket" in many. Weight = inverse document frequency, at least 1.
+// A term in no article gets the highest weight: it is the strongest sign the
+// question is about something this knowledge base does not cover.
+const DOC_COUNT = new Map();
+for (const entry of INDEX) {
+  for (const term of new Set([...entry.title, ...entry.keywords, ...entry.body])) DOC_COUNT.set(term, (DOC_COUNT.get(term) || 0) + 1);
+}
+const weight = (term) => 1 + Math.log(INDEX.length / (DOC_COUNT.get(term) || 1));
+
+// For each distinct query term: 1 if it is in the title, 0.8 if it is a
+// keyword or the category, 0.4 if only the body has it. The score is the
+// weighted average over the query's terms, so 0 to 1, and terms an article
+// lacks pull its score down.
 function scoreArticle(entry, queryTerms) {
   let total = 0;
+  let max = 0;
   for (const term of queryTerms) {
-    if (entry.title.has(term)) total += 1;
-    else if (entry.body.has(term)) total += 0.5;
+    const w = weight(term);
+    max += w;
+    if (entry.title.has(term)) total += w;
+    else if (entry.keywords.has(term)) total += 0.8 * w;
+    else if (entry.body.has(term)) total += 0.4 * w;
   }
-  return total / queryTerms.length;
+  return total / max;
 }
 
 function searchDemoArticles(query, limit) {
@@ -64,4 +98,4 @@ function demoSearchHandler(req, res) {
   return res.json({ status: found.status, query: parsed.query, results: found.results, ...(found.status === 'no_results' ? { nearest: found.nearest } : {}) });
 }
 
-module.exports = { demoSearchHandler, searchDemoArticles, MIN_SCORE };
+module.exports = { demoSearchHandler, searchDemoArticles, terms, MIN_SCORE };
