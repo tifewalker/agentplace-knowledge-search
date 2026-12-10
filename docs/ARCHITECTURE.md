@@ -1,82 +1,107 @@
 # Architecture
 
+## Overview
+
+The solution connects an Agentplace AI agent to an external knowledge-search service.
+
+The service separates demonstration retrieval from authenticated business knowledge retrieval. This allows the assessment agent to demonstrate the integration without requiring access to live KONECT customer data.
+
+## System Architecture
+
+```text
+                 Agentplace
+                     |
+                     |
+          KONECT AI Business Agent
+                     |
+                     | HTTP POST
+                     |
+          Knowledge Search Service
+             (Node.js / Express)
+                     |
+             +-------+-------+
+             |               |
+             v               v
+       Demo Search      Authenticated Search
+       /api/demo-search /api/search
+             |               |
+             v               v
+       Synthetic          KONECT Adapter
+       Knowledge              |
+       Corpus                 v
+                         Existing KONECT
+                         Knowledge Retrieval
 ```
-Agentplace agent
-   │  POST /api/search            Authorization: Bearer AGENTPLACE_API_KEY
-   ▼
-Agentplace knowledge search (this service)
-   │  POST /api/agentplace/search  Authorization: Bearer KONECT_API_KEY
-   ▼
-KONECT knowledge search adapter ──▶ KONECT retrieval (existing) ──▶ MongoDB + embedding model
-```
 
-```
-Agentplace agent (no key available, e.g. the Builder)
-   │  POST /api/demo-search       no key
-   ▼
-Agentplace knowledge search (this service) ──▶ src/demoArticles.js (synthetic, in memory)
-```
+## Request Flow
 
-## Public demo endpoint
+### Published Assessment Agent
 
-`POST /api/demo-search` exists because some agent builders cannot store a
-server-side secret, so they cannot call `/api/search`. It is safe to leave
-unauthenticated because of what it cannot reach, not because of who calls it:
+1. A user asks the Agentplace agent a KONECT-related question.
+2. The agent calls the external `search_konect_demo_knowledge` tool.
+3. The tool sends the query to `POST /api/demo-search`.
+4. The service searches its local synthetic knowledge corpus.
+5. Relevant results are returned to Agentplace.
+6. The agent uses the retrieved information to formulate its response.
 
-- It searches only a fixed corpus of 36 synthetic KONECT Worksuite help
-  articles bundled in the repository (`src/demoArticles.js`), marked as
-  demonstration content. It has no KONECT client, URL or key, and no database
-  access.
-- Ranking (`src/demoSearch.js`) is in-memory keyword matching: light
-  stemming, question words ignored, title > keyword > body, and rarer words
-  weighted more (inverse document frequency). Words that appear in no article
-  carry the most weight, so off-topic questions fall below the relevance
-  threshold and return `no_results`.
-- It shares the request validation and the response shape of `/api/search`,
-  so a tool built against the demo works against the real endpoint by adding
-  the key and changing the path.
-- It has its own rate limiter (30 a minute per client), separate from
-  `/api/search`'s.
-- Responses carry `X-Demo-Data: synthetic`, and article IDs start with `demo-`.
+When no relevant article is found, the agent is instructed to acknowledge the limitation rather than invent product instructions.
 
-Real knowledge bases are only reachable through `/api/search` with a key.
+### Authenticated Integration
 
-## Responsibilities
+The separate authenticated path works as follows:
 
-| This service | KONECT adapter |
-|---|---|
-| Agentplace API key, constant-time comparison | Service key, constant-time comparison |
-| Rate limiting (60/min per client) | Its own rate limiting |
-| Query and limit validation | The same validation again |
-| Forwarding only `query` and `limit` | Binding every search to one configured organization |
-| Allowlisting response fields | Daily quota and AI governance |
-| Mapping KONECT failures to safe errors | Relevance thresholds, article-only results, removing instruction-like text from passages |
+1. Agentplace sends a request to `POST /api/search`.
+2. The service validates the Agentplace Bearer token.
+3. It forwards the request to the configured KONECT adapter using a separate KONECT credential.
+4. The KONECT adapter invokes the existing knowledge retrieval implementation.
+5. The service returns the permitted search response to the caller.
 
-Retrieval, embeddings and relevance stay in KONECT, so there is a single RAG
-implementation and no second vector store. Content that is not eligible
-(drafts, internal or unapproved articles, other organizations' data) never
-leaves KONECT.
+This path reuses KONECT's existing retrieval infrastructure instead of maintaining a duplicate production knowledge-search system.
 
-## Boundary decisions
+## Security Boundaries
 
-- **No runtime dependency on KONECT code.** The only coupling is the HTTP
-  contract of `POST /api/agentplace/search`.
-- **Two keys.** The caller's key authenticates the caller here and is never
-  forwarded. KONECT only trusts this service's key.
-- **No tenant selection.** Neither service accepts an organization from the
-  request; KONECT's key is bound to one organization in its own configuration.
-- **Allowlisted responses.** Only documented fields of `type: "article"`
-  results are passed on, so an upstream change cannot leak new fields.
-- **Error mapping.** KONECT rejecting this service's key (401/403) is a
-  deployment problem and is reported as `503 ai_unavailable`, not as the
-  caller's `401`. Unexpected KONECT responses are `502 upstream_error`.
-  KONECT's messages are never passed on. Redirects are not followed.
-- **Timeouts.** Each call is cut off at `KONECT_TIMEOUT_MS` (default 15 s),
-  above KONECT's own 8 s limit for the embedding call.
+The service applies separate trust boundaries to the two integration paths.
 
-## Deployment
+**Demo endpoint**
+- Uses synthetic, locally bundled articles.
+- Does not access customer records or the KONECT database.
+- Applies request validation and rate limiting.
 
-The two parts are deployed separately. This service can run anywhere with
-Node 22.9+ and outbound HTTPS to KONECT. The KONECT adapter is part of the
-KONECT API deployment and needs `AGENTPLACE_API_KEY` and `AGENTPLACE_ORG_ID`
-set there.
+**Authenticated endpoint**
+- Requires a Bearer token.
+- Uses separate credentials for Agentplace and KONECT.
+- Does not forward the Agentplace credential upstream.
+- Uses a configured KONECT organization rather than accepting arbitrary organization selection from callers.
+- Limits returned fields and handles upstream failures safely.
+- Applies request timeouts and rate limiting.
+
+Credentials are supplied through environment variables rather than hardcoded in source files.
+
+## Retrieval Design
+
+The demonstration search uses lightweight keyword-based retrieval. It normalizes query terms, ignores common question words, and ranks matching articles using title, keyword, and content relevance.
+
+The authenticated path delegates retrieval to KONECT's existing knowledge-search implementation, preserving its established retrieval and governance logic.
+
+These are intentionally different implementations for different purposes. The demo endpoint demonstrates the Agentplace integration, while the authenticated endpoint is the intended route for real business knowledge.
+
+## Deployment and Assessment Scope
+
+The standalone search service is deployed on Render.
+
+The published Agentplace agent uses the public synthetic demo endpoint. The authenticated endpoint and KONECT adapter are implemented separately, but the published assessment agent is not connected to live KONECT knowledge.
+
+This distinction is important: the public demonstration can be evaluated without exposing internal business data or credentials.
+
+## Production Improvements
+
+Before using this integration with real customer workloads, I would prioritize:
+
+- Configure and manage Agentplace secrets through a supported server-side secret mechanism.
+- Connect the published agent to the authenticated search endpoint.
+- Add structured request tracing and monitoring across Agentplace, the search service, and KONECT.
+- Evaluate retrieval quality against a separate, representative test dataset.
+- Use distributed rate limiting and operational alerting for scaled deployments.
+- Add integration tests against the deployed KONECT adapter.
+
+The architecture keeps the Agentplace conversation layer separate from knowledge retrieval, allowing either side to evolve without tightly coupling the two systems.
